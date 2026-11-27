@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 1 · Start Here</title>
+<link rel="stylesheet" href="assets/style.css">
+<style>
+  /* Small additions just for this lesson. */
+  .toc { position: sticky; top: 76px; }
+  .day {
+    display: flex; gap: 14px; align-items: center; margin: 64px 0 8px;
+    padding: 14px 18px; border-radius: var(--radius);
+    background: var(--accent-soft); font-family: var(--sans);
+  }
+  .day .badge {
+    background: var(--accent); color: var(--bg); border-radius: 8px;
+    padding: 6px 10px; font-weight: 700; font-size: 14px; white-space: nowrap;
+  }
+  .day h2 { margin: 0; padding: 0; border: none; font-size: 1.35rem; }
+  .day .time { margin-left: auto; color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .goal { font-family: var(--sans); font-size: 15.5px; color: var(--muted); margin: 4px 0 20px; }
+  .see {
+    border: 1px dashed var(--note-border); border-radius: 8px; padding: 8px 14px; margin: 10px 0;
+    font-size: 15.5px; background: var(--note-bg);
+  }
+  .see b:first-child { font-family: var(--sans); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--note-border); margin-right: 6px; }
+  .plan td:first-child { font-weight: 700; white-space: nowrap; }
+  @media (max-width: 640px) { .day { flex-wrap: wrap; } .day .time { margin-left: 0; } }
+</style>
+</head>
+<body>
+<main class="layout">
+<article>
+  <div class="post-meta">Lesson 1 · Start here · 5 short days, about an hour each</div>
+  <h1>Start here: understand the repo, build Postgres, run it, change it</h1>
+  <p class="lede">This is a restart lesson. It assumes you remember nothing from before. Each day has one
+  small goal, the exact commands to type, what you should see, and what to do if it goes wrong.
+  By Day 5 you will have changed Postgres's C code, seen your change run, and pushed it to
+  <b>your own GitHub fork</b>.</p>
+
+  <div class="callout note">
+    <span class="title">How to follow along</span>
+    <ul>
+      <li><b>One day at a time.</b> Stop when the day's checkboxes are ticked. Your ticks are saved in this browser.</li>
+      <li>Every grey/black box has a <b>Copy</b> button (hover over it). The <code>$</code> prompt is not copied.</li>
+      <li>Green dashed boxes marked <b>You should see</b> tell you what success looks like. If your screen looks different, open the
+      "Stuck?" box under that step.</li>
+      <li>Don't try to understand every file. Postgres is over a million lines. You only need a map and a few landmarks.</li>
+    </ul>
+  </div>
+
+  <h2 id="plan">The plan</h2>
+  <div class="table-wrap"><table class="plan">
+    <tr><th>Day</th><th>Goal</th><th>You'll finish with</th></tr>
+    <tr><td><a href="#day1">Day 1</a></td><td>The big picture (no installing)</td><td>A mental model of Postgres and a map of the repo</td></tr>
+    <tr><td><a href="#day2">Day 2</a></td><td>Get the tools and build Postgres</td><td>Your own <code>postgres</code> binary, compiled from this repo</td></tr>
+    <tr><td><a href="#day3">Day 3</a></td><td>Run your server and look around</td><td>A running server, a table, and its file on disk</td></tr>
+    <tr><td><a href="#day4">Day 4</a></td><td>Run the test suite and watch queries in the log</td><td>A passing regression run, and parse trees printed in your log</td></tr>
+    <tr><td><a href="#day5">Day 5</a></td><td>Your first code change, committed and pushed</td><td>A log line <em>you</em> wrote, on a branch in <code>romankarki/postgres</code></td></tr>
+  </table></div>
+
+  <!-- ============================== DAY 1 ============================== -->
+  <div class="day" id="day1"><span class="badge">Day 1</span><h2>The big picture</h2><span class="time">~45 min · reading</span></div>
+  <p class="goal">Goal: know what Postgres is made of before you build it. No commands yet, except a few to look around.</p>
+
+  <h3>1. Postgres is a server that many clients talk to</h3>
+  <p>You never "open" a Postgres database like a file. A <b>server</b> program runs in the background and owns the data
+  files. Clients such as <code>psql</code>, your app, or pgAdmin connect to it over a socket and send SQL text. The
+  server sends back rows.</p>
+
+  <div class="callout theory">
+    <span class="title">Theory: one process per connection</span>
+    <p>Postgres uses <b>processes</b>, not threads. When the server starts, one main process called the
+    <b>postmaster</b> starts. It listens on port 5432. Every time a client connects, the postmaster starts a new child process,
+    called a <b>backend</b>, just for that client. If 10 clients are connected, there are 10 backends.</p>
+    <p>A few helper processes also run all the time. The <b>checkpointer</b> and <b>background writer</b> save changed data to disk.
+    The <b>WAL writer</b> writes the change log. The <b>autovacuum launcher</b> cleans up dead rows.
+    You will see all of them on Day 3.</p>
+  </div>
+
+  <div class="pipeline">
+    <div class="stage"><b>psql</b>You type <code>SELECT 1 + 2;</code></div>
+    <div class="arrow">→</div>
+    <div class="stage"><b>postmaster</b>Accepted the connection and started a backend for you</div>
+    <div class="arrow">→</div>
+    <div class="stage"><b>your backend</b>Parses, plans and runs the query</div>
+    <div class="arrow">→</div>
+    <div class="stage"><b>psql</b>Prints <code>3</code></div>
+  </div>
+
+  <h3>2. What happens to one query</h3>
+  <p>Inside your backend, every SQL string goes through the same five steps. Remember these names, because the
+  source folders are named after them:</p>
+  <div class="table-wrap"><table>
+    <tr><th>Step</th><th>Plain English</th><th>Folder</th></tr>
+    <tr><td>Parse</td><td>Check the grammar and turn the text into a tree</td><td><code>src/backend/parser/</code></td></tr>
+    <tr><td>Analyze</td><td>Look up names: which table is <code>users</code>? Which column is <code>id</code>?</td><td><code>src/backend/parser/</code> (<code>analyze.c</code>)</td></tr>
+    <tr><td>Rewrite</td><td>Expand views and rules</td><td><code>src/backend/rewrite/</code></td></tr>
+    <tr><td>Plan</td><td>Choose the fastest way to run it: index or full scan? which join?</td><td><code>src/backend/optimizer/</code></td></tr>
+    <tr><td>Execute</td><td>Actually read rows and compute results</td><td><code>src/backend/executor/</code></td></tr>
+  </table></div>
+  <p>One function calls all five in order: <code>exec_simple_query()</code> in <code>src/backend/tcop/postgres.c</code>.
+  ("tcop" means "traffic cop": it directs each incoming message to the right place.) You will put your first code
+  change in that function on Day 5.</p>
+
+  <h3>3. A map of the repository</h3>
+  <p>Open this folder in your editor and look at each of these as you read. You don't need anything else for now.</p>
+  <div class="table-wrap"><table>
+    <tr><th>Path</th><th>What lives there</th></tr>
+    <tr><td><code>src/backend/</code></td><td><b>The server.</b> Everything that runs inside <code>postgres</code>.</td></tr>
+    <tr><td><code>src/backend/main/main.c</code></td><td>The <code>main()</code> function. The server's starting point.</td></tr>
+    <tr><td><code>src/backend/postmaster/</code></td><td>The postmaster and the helper processes</td></tr>
+    <tr><td><code>src/backend/tcop/postgres.c</code></td><td>The backend's main loop (<code>PostgresMain</code>) and <code>exec_simple_query</code></td></tr>
+    <tr><td><code>src/backend/storage/</code>, <code>access/</code></td><td>How rows are stored in pages on disk, buffers, locks, indexes</td></tr>
+    <tr><td><code>src/include/</code></td><td>Header files (<code>.h</code>). Struct definitions live here, so look here when you see a type you don't know.</td></tr>
+    <tr><td><code>src/bin/</code></td><td>Command-line tools: <code>psql</code>, <code>initdb</code>, <code>pg_ctl</code>, <code>pg_dump</code>, <code>pgbench</code>…</td></tr>
+    <tr><td><code>src/test/regress/</code></td><td>The main test suite: <code>sql/</code> holds the queries and <code>expected/</code> holds the correct output</td></tr>
+    <tr><td><code>contrib/</code></td><td>Optional extensions shipped with Postgres (e.g. <code>pageinspect</code>, <code>pg_stat_statements</code>)</td></tr>
+    <tr><td><code>doc/src/sgml/</code></td><td>The official manual, as source files</td></tr>
+    <tr><td><code>meson.build</code></td><td>Build instructions. Meson reads this.</td></tr>
+  </table></div>
+
+  <div class="experiment">
+    <h3><span class="tag">1.1</span> Look around from Windows</h3>
+    <p>Run these in <b>PowerShell</b> in <code>C:\Users\ASUS\Desktop\postgres</code>. They only read files and change nothing.</p>
+<pre class="term" data-label="PowerShell"><span class="p">PS&gt; </span>git log --oneline -5           <span class="c"># the latest commits you have</span>
+<span class="p">PS&gt; </span>git remote -v                  <span class="c"># origin = your fork, upstream = official Postgres</span>
+<span class="p">PS&gt; </span>Select-String -Path src\backend\tcop\postgres.c -Pattern "^exec_simple_query"</pre>
+    <div class="see"><b>You should see</b> <code>origin</code> pointing at <code>github.com/romankarki/postgres</code> and
+    <code>upstream</code> at <code>git.postgresql.org</code>, plus a line number for <code>exec_simple_query</code>.</div>
+    <p>Now open <code>src/backend/tcop/postgres.c</code>, jump to that line, and just <b>read the comments</b> in
+    <code>exec_simple_query</code>. Find the calls to <code>pg_parse_query</code>, <code>pg_analyze_and_rewrite_fixedparams</code>,
+    <code>pg_plan_queries</code> and <code>PortalRun</code>. Those are steps 1–5 from the table above.</p>
+    <label class="check"><input type="checkbox" data-id="l1-1.1"> I found the four calls inside <code>exec_simple_query</code></label>
+  </div>
+
+  <h3>4. Tools you will need, and why</h3>
+  <div class="table-wrap"><table>
+    <tr><th>Tool</th><th>Why Postgres needs it</th></tr>
+    <tr><td><b>gcc</b></td><td>Postgres is written in C. gcc turns the <code>.c</code> files into a program.</td></tr>
+    <tr><td><b>meson</b> + <b>ninja</b></td><td>The build system. Meson works out <em>what</em> to compile, then ninja compiles it quickly in parallel.</td></tr>
+    <tr><td><b>bison</b> + <b>flex</b></td><td>Generate the SQL parser from grammar files (<code>gram.y</code>, <code>scan.l</code>). The parser itself is not hand-written C.</td></tr>
+    <tr><td><b>perl</b></td><td>Build scripts that generate catalog data and other code</td></tr>
+    <tr><td><b>readline</b>, <b>zlib</b>, <b>ICU</b></td><td>Libraries: arrow-key history in psql, compression, and Unicode sorting</td></tr>
+    <tr><td><b>gdb</b></td><td>The debugger. You'll use it after this lesson to pause the server and look inside.</td></tr>
+  </table></div>
+
+  <div class="callout theory">
+    <span class="title">Why we build inside Linux (WSL), not Windows</span>
+    <p>Postgres was designed for Unix. It starts every backend with <code>fork()</code>, a Unix system call that Windows doesn't have.
+    The Windows port works around it, but almost every Postgres tutorial, mailing-list thread and debugging guide assumes Linux and gdb.
+    <b>WSL2</b> runs a real Ubuntu inside Windows, so you get the same setup the Postgres developers use.</p>
+    <p>Good news: <code>wsl -l -v</code> shows you already have <b>Ubuntu on WSL 2</b> installed, so Day 2 starts from there.</p>
+  </div>
+  <label class="check"><input type="checkbox" data-id="l1-day1"> Day 1 done: I can name the five query steps and say which folder each lives in</label>
+
+  <!-- ============================== DAY 2 ============================== -->
+  <div class="day" id="day2"><span class="badge">Day 2</span><h2>Get the tools and build Postgres</h2><span class="time">~60 min · mostly waiting</span></div>
+  <p class="goal">Goal: compile this repository into a working <code>postgres</code> program inside Ubuntu.</p>
+
+  <div class="experiment">
+    <h3><span class="tag">2.1</span> Open Ubuntu</h3>
+<pre class="term" data-label="PowerShell"><span class="p">PS&gt; </span>wsl -d Ubuntu</pre>
+    <div class="see"><b>You should see</b> a Linux prompt such as <code>roman@LAPTOP-5PPTEBLE:~$</code>. Everything from now on is typed here,
+    unless a box says PowerShell.</div>
+    <details><summary>Stuck? "There is no distribution with the supplied name"</summary>
+    Run <code>wsl -l -v</code> to see the exact name, or install it with <code>wsl --install -d Ubuntu</code> in an <b>admin</b>
+    PowerShell, reboot, then open "Ubuntu" from the Start menu and pick a Linux username and password.</details>
+    <label class="check"><input type="checkbox" data-id="l1-2.1"> I have an Ubuntu prompt</label>
+  </div>
+
+  <div class="experiment">
+    <h3><span class="tag">2.2</span> Install the tools</h3>
+    <p>This installs every tool from the Day 1 table. It asks for your <b>Linux</b> password (typing won't show anything; that's normal).</p>
+<pre class="term" data-label="Ubuntu"><span class="p">$ </span>sudo apt update
+<span class="p">$ </span>sudo apt install -y build-essential gdb git meson ninja-build pkg-config \
+     bison flex perl libreadline-dev zlib1g-dev libicu-dev</pre>
+    <p>Check that they're all there:</p>
+<pre class="term" data-label="Ubuntu"><span class="p">$ </span>gcc --version | head -1
+<span class="p">$ </span>meson --version
+<span class="p">$ </span>bison --version | head -1
+<span class="p">$ </span>gdb --version | head -1</pre>
+    <div class="see"><b>You should see</b> four version lines and no "command not found".</div>
+    <label class="check"><input type="checkbox" data-id="l1-2.2"> All four tools print a version</label>
+  </div>
+
+  <div class="experiment">
+    <h3><span class="tag">2.3</span> Get the code into Linux</h3>
+    <p>Clone <b>your fork</b> straight from GitHub into your Linux home folder. Building from <code>/mnt/c/...</code> (your Windows
+    drive) works, but it is several times slower, and Windows line endings can break build scripts.</p>
+<pre class="term" data-label="Ubuntu"><span class="p">$ </span>git clone https://github.com/romankarki/postgres.git ~/postgres
+<span class="p">$ </span>cd ~/postgres
+<span class="p">$ </span>git remote add upstream https://git.postgresql.org/git/postgresql.git
+<span class="p">$ </span>git config user.name "romankarki"
+<span class="p">$ </span>git config user.email "romnkrki@gmail.com"
+<span class="p">$ </span>ls learning                <span class="c"># this lesson came along too</span></pre>
+    <div class="see"><b>You should see</b> <code>index.html</code>, <code>lesson_1.html</code>, <code>posts</code> and others.</div>
+    <div class="callout note"><span class="title">Where to edit from now on</span>
+    Use <b>one</b> copy for real work: <code>~/postgres</code> in Ubuntu. Open it in VS Code with
+    <code>code ~/postgres</code> from the Ubuntu prompt (VS Code will offer to install the <b>WSL</b> extension; say yes).
+    Then editing, building, committing and pushing all happen in the same place.
+    In Windows Explorer you can reach it at <code>\\wsl$\Ubuntu\home\&lt;you&gt;\postgres</code>.</div>
+    <details><summary>Stuck? The clone asks for a password</summary>
+    Cloning a public repo needs no login. Pushing (Day 5) does. The easiest way is the GitHub CLI:
+    <code>sudo apt install -y gh</code>, then <code>gh auth login</code>, and pick HTTPS and "Login with a web browser".</details>
+    <label class="check"><input type="checkbox" data-id="l1-2.3"> <code>~/postgres</code> exists and <code>git remote -v</code> shows origin and upstream</label>
+  </div>
+
+  <div class="experiment">
+    <h3><span class="tag">2.4</span> Configure the build</h3>
+    <p><code>meson setup</code> checks your system, finds the libraries, and writes a <code>build/</code> folder with instructions
+    for ninja. We ask for a <b>debug</b> build: slower, but every C line can be stepped through later in gdb, and
+    <code>Assert()</code> checks are switched on so mistakes fail loudly.</p>
+<pre class="term" data-label="Ubuntu: ~/postgres"><span class="p">$ </span>meson setup build \
+    --prefix=$HOME/pg \
+    --buildtype=debug \
+    -Dcassert=true \
+    -Dc_args='-O0 -g3 -fno-omit-frame-pointer'</pre>
+    <div class="table-wrap"><table>
+      <tr><th>Option</th><th>Meaning</th></tr>
+      <tr><td><code>build</code></td><td>Put all compiled files in <code>~/postgres/build</code>. The source stays clean.</td></tr>
+      <tr><td><code>--prefix=$HOME/pg</code></td><td>Install into <code>~/pg</code>, so you never need <code>sudo</code></td></tr>
+      <tr><td><code>-Dcassert=true</code></td><td>Turn on <code>Assert()</code> checks</td></tr>
+      <tr><td><code>-O0 -g3</code></td><td>No optimisation, full debug info, so gdb can show every line and variable</td></tr>
+    </table></div>
+    <div class="see"><b>You should see</b> a long summary ending in <code>Found ninja ...</code>. Scroll up a little and check
+    that <code>cassert</code> is <code>true</code> and that readline, zlib and icu say <code>YES</code>.</div>
+    <details><summary>Stuck? "ERROR: Dependency ... not found" or "Program bison not found"</summary>
+    A package from 2.2 is missing. Re-run the <code>apt install</code> line, then run <code>meson setup --wipe build</code> plus the same options.</details>
+    <label class="check"><input type="checkbox" data-id="l1-2.4"> <code>meson setup</code> finished without errors</label>
+  </div>
+
+  <div class="experiment">
+    <h3><span class="tag">2.5</span> Compile and install</h3>
+<pre class="term" data-label="Ubuntu: ~/postgres"><span class="p">$ </span>ninja -C build              <span class="c"># compile everything: 5-15 minutes the first time</span>
+<span class="p">$ </span>ninja -C build install      <span class="c"># copy the programs into ~/pg</span></pre>
+    <p>Now tell your shell where the new programs and your data will live. This adds two lines to
+    <code>~/.bashrc</code>, the file that runs every time you open Ubuntu:</p>
+<pre class="term" data-label="Ubuntu"><span class="p">$ </span>echo 'export PATH=$HOME/pg/bin:$PATH' &gt;&gt; ~/.bashrc
+<span class="p">$ </span>echo 'export PGDATA=$HOME/pgdata' &gt;&gt; ~/.bashrc
+<span class="p">$ </span>source ~/.bashrc
+<span class="p">$ </span>which postgres
+<span class="p">$ </span>postgres --version</pre>
+    <div class="see"><b>You should see</b> <code>/home/&lt;you&gt;/pg/bin/postgres</code> and
+    <code>postgres (PostgreSQL) 20devel</code>. "devel" means this is the unreleased master branch.</div>
+    <details><summary>Stuck? The build stopped with an error</summary>
+    Scroll up to the <b>first</b> line containing <code>error:</code>. Later errors are usually caused by the first one. If it's a
+    "file not found" for a header like <code>readline/readline.h</code>, a <code>-dev</code> package is missing (see 2.2).</details>
+    <label class="check"><input type="checkbox" data-id="l1-2.5"> <code>postgres --version</code> says 20devel</label>
+  </div>
+
+  <div class="callout note"><span class="title">Remember this loop</span>
+  Every time you change C code later: <code>ninja -C build install</code> and then <code>pg_ctl restart</code>.
+  Ninja only recompiles the files you changed, so it usually takes seconds.</div>
+
+  <!-- ============================== DAY 3 ============================== -->
+  <div class="day" id="day3"><span class="badge">Day 3</span><h2>Run your server and look around</h2><span class="time">~45 min</span></div>
+  <p class="goal">Goal: start the server you built, connect to it, and see the processes and files from Day 1 with your own eyes.</p>
+
+  <div class="experiment">
+    <h3><span class="tag">3.1</span> Create a cluster and start it</h3>
+    <div class="callout theory"><span class="title">Theory: "cluster" = one data folder</span>
+    <code>initdb</code> creates a data folder (<code>$PGDATA</code>, here <code>~/pgdata</code>) with the system catalogs (tables that
+    describe your tables) and the starter databases <code>postgres</code>, <code>template0</code> and <code>template1</code>. One running
+    server manages one cluster, and one cluster can hold many databases.</div>
+<pre class="term" data-label="Ubuntu"><span class="p">$ </span>initdb -D $PGDATA
+<span class="p">$ </span>pg_ctl -D $PGDATA -l $PGDATA/logfile start
+<span class="p">$ </span>psql postgres</pre>
+    <div class="see"><b>You should see</b> <code>server started</code>, then a <code>postgres=#</code> prompt.</div>
+<pre class="term" data-label="psql"><span class="p">postgres=# </span>SELECT version();
+<span class="p">postgres=# </span>SHOW debug_assertions;   <span class="c">-- "on" proves it's YOUR debug build</span>
+<span class="p">postgres=# </span>SELECT pg_backend_pid(); <span class="c">-- the process ID of your backend. Write it down.</span></pre>
+    <details><summary>Stuck? "could not connect to server" or "port 5432 already in use"</summary>
+    Read the log: <code>tail -20 $PGDATA/logfile</code>. If another Postgres already uses port 5432, start yours on another port:
+    <code>pg_ctl -D $PGDATA -l $PGDATA/logfile -o "-p 5433" start</code>, then <code>psql -p 5433 postgres</code>.</details>
+    <label class="check"><input type="checkbox" data-id="l1-3.1"> <code>debug_assertions</code> is <code>on</code></label>
+  </div>
+
+  <div class="experiment">
+    <h3><span class="tag">3.2</span> See the processes</h3>
+    <p>Leave psql open. Open a <b>second</b> Ubuntu window (run <code>wsl -d Ubuntu</code> again) and run:</p>
+<pre class="term" data-label="Ubuntu: window 2"><span class="p">$ </span>ps -u $USER -o pid,ppid,cmd --forest | grep [p]ostgres</pre>
+    <div class="see"><b>You should see</b> one <code>postgres -D ...</code> line (the postmaster), with children such as
+    <code>checkpointer</code>, <code>background writer</code>, <code>walwriter</code>, <code>autovacuum launcher</code>, and one line like
+    <code>postgres: roman postgres [local] idle</code>. That last one is <b>your backend</b>. Its PID matches <code>pg_backend_pid()</code>.</div>
+    <p>Now quit psql (<code>\q</code>), run the <code>ps</code> command again, and see that the backend has gone.
+    Connect again and see a new one with a new PID. That's "one process per connection" from Day 1.</p>
+    <label class="check"><input type="checkbox" data-id="l1-3.2"> I saw my backend appear and disappear</label>
+  </div>
+
+  <div class="experiment">
+    <h3><span class="tag">3.3</span> Find your table on disk</h3>
+<pre class="term" data-label="psql"><span class="p">postgres=# </span>CREATE TABLE fruits (id int, name text);
+<span class="p">postgres=# </span>INSERT INTO fruits VALUES (1, 'apple'), (2, 'banana');
+<span class="p">postgres=# </span>CHECKPOINT;                          <span class="c">-- force changes out to disk now</span>
+<span class="p">postgres=# </span>SELECT pg_relation_filepath('fruits');
+<span class="out"> pg_relation_filepath
+----------------------
+ base/5/16388</span></pre>
+    <p>(Your numbers may differ.) That path is relative to <code>$PGDATA</code>. In window 2:</p>
+<pre class="term" data-label="Ubuntu: window 2"><span class="p">$ </span>ls $PGDATA                          <span class="c"># base/ = databases, pg_wal/ = change log, global/ = shared catalogs</span>
+<span class="p">$ </span>ls -l $PGDATA/base/5/16388          <span class="c"># use YOUR path from above</span>
+<span class="p">$ </span>strings $PGDATA/base/5/16388        <span class="c"># your rows, inside an 8 KB page</span></pre>
+    <div class="see"><b>You should see</b> the file is exactly <code>8192</code> bytes (one page), and <code>strings</code> prints
+    <code>apple</code> and <code>banana</code>. A table is just a file made of 8 KB pages.</div>
+    <label class="check"><input type="checkbox" data-id="l1-3.3"> I found "apple" inside the table's file</label>
+  </div>
+
+  <div class="experiment">
+    <h3><span class="tag">3.4</span> Stop and start</h3>
+<pre class="term" data-label="Ubuntu"><span class="p">$ </span>pg_ctl status
+<span class="p">$ </span>pg_ctl stop
+<span class="p">$ </span>pg_ctl -l $PGDATA/logfile start
+<span class="p">$ </span>tail -5 $PGDATA/logfile</pre>
+    <div class="see"><b>You should see</b> <code>database system is ready to accept connections</code> in the log.
+    Your <code>fruits</code> table is still there after the restart.</div>
+    <div class="callout warn"><span class="title">Every time you reopen Ubuntu</span>
+    The server doesn't start by itself. Run <code>pg_ctl -l $PGDATA/logfile start</code> first.
+    To wipe everything and start fresh: <code>pg_ctl stop; rm -rf $PGDATA; initdb -D $PGDATA</code>.</div>
+    <label class="check"><input type="checkbox" data-id="l1-3.4"> I can stop and start the server</label>
+  </div>
+
+  <!-- ============================== DAY 4 ============================== -->
+  <div class="day" id="day4"><span class="badge">Day 4</span><h2>Tests, and watching queries in the log</h2><span class="time">~45 min</span></div>
+  <p class="goal">Goal: run the same tests Postgres developers run before every commit, and make the server show you its internal query trees.</p>
+
+  <div class="experiment">
+    <h3><span class="tag">4.1</span> Run the regression tests</h3>
+    <div class="callout theory"><span class="title">Theory: how Postgres tests work</span>
+    Each file in <code>src/test/regress/sql/</code> is a SQL script. Its correct output is stored in
+    <code>src/test/regress/expected/</code>. The test runner, <code>pg_regress</code>, starts a temporary server, runs each script,
+    and compares the output to the expected file. Any difference is a failure. It's simple, and it catches a lot.</div>
+<pre class="term" data-label="Ubuntu: ~/postgres"><span class="p">$ </span>cd ~/postgres
+<span class="p">$ </span>meson test -C build --suite setup --suite regress</pre>
+    <p><code>setup</code> installs a temporary copy of Postgres for testing, and <code>regress</code> runs the main suite. This takes a few minutes.</p>
+    <div class="see"><b>You should see</b> <code>Ok: ...</code> with <code>Fail: 0</code> at the end.</div>
+    <p>Look at one test pair side by side, so you know what a test is:</p>
+<pre class="term" data-label="Ubuntu: ~/postgres"><span class="p">$ </span>head -30 src/test/regress/sql/boolean.sql
+<span class="p">$ </span>head -40 src/test/regress/expected/boolean.out</pre>
+    <details><summary>Stuck? A test failed</summary>
+    Open <code>build/testrun/regress/regress/regression.diffs</code>. It shows the expected and actual output side by side. On master,
+    a failure in your environment is usually caused by locale or timezone settings, not by Postgres itself.</details>
+    <label class="check"><input type="checkbox" data-id="l1-4.1"> Regression tests pass</label>
+  </div>
+
+  <div class="experiment">
+    <h3><span class="tag">4.2</span> Print the parse tree and plan to the log</h3>
+    <p>Postgres can dump its internal trees for each query. These are the outputs of the parse and plan steps from Day 1.
+    In window 2, watch the log:</p>
+<pre class="term" data-label="Ubuntu: window 2"><span class="p">$ </span>tail -f $PGDATA/logfile</pre>
+    <p>In psql (window 1):</p>
+<pre class="term" data-label="psql"><span class="p">postgres=# </span>SET debug_print_parse = on;
+<span class="p">postgres=# </span>SET debug_print_plan = on;
+<span class="p">postgres=# </span>SET client_min_messages = log;   <span class="c">-- also show it in psql</span>
+<span class="p">postgres=# </span>SELECT name FROM fruits WHERE id = 2;</pre>
+    <div class="see"><b>You should see</b> large blocks starting <code>{QUERY :commandType 1 ...</code> (the parse tree)
+    and <code>{PLANNEDSTMT ... {SEQSCAN ...</code> (the plan). Find <code>:relname fruits</code> and the <code>{OPEXPR</code> for
+    <code>id = 2</code>. Don't try to read all of it; just notice that SQL has become a tree.</div>
+<pre class="term" data-label="psql"><span class="p">postgres=# </span>RESET ALL;
+<span class="p">postgres=# </span>EXPLAIN SELECT name FROM fruits WHERE id = 2;  <span class="c">-- the human-friendly version of the plan</span></pre>
+    <label class="check"><input type="checkbox" data-id="l1-4.2"> I saw <code>SEQSCAN</code> in the log and <code>Seq Scan on fruits</code> in EXPLAIN</label>
+  </div>
+
+  <!-- ============================== DAY 5 ============================== -->
+  <div class="day" id="day5"><span class="badge">Day 5</span><h2>Your first code change, committed and pushed</h2><span class="time">~60 min</span></div>
+  <p class="goal">Goal: change one line of Postgres's C code, see it work, and save it to your GitHub fork the way real contributors do.</p>
+
+  <div class="experiment">
+    <h3><span class="tag">5.1</span> Make a branch</h3>
+    <p>Keep <code>master</code> identical to official Postgres, and put each experiment on its own branch. Then you can
+    always update <code>master</code> without fighting your own changes.</p>
+<pre class="term" data-label="Ubuntu: ~/postgres"><span class="p">$ </span>git switch -c exp/hello-log
+<span class="p">$ </span>git status</pre>
+    <label class="check"><input type="checkbox" data-id="l1-5.1"> I'm on branch <code>exp/hello-log</code></label>
+  </div>
+
+  <div class="experiment">
+    <h3><span class="tag">5.2</span> Add a log line to <code>exec_simple_query</code></h3>
+    <p>Open <code>src/backend/tcop/postgres.c</code> and find <code>exec_simple_query</code>. Just after this existing line:</p>
+<pre data-label="src/backend/tcop/postgres.c">	pgstat_report_activity(STATE_RUNNING, query_string);</pre>
+    <p>add these two lines:</p>
+<pre data-label="add this"><span class="hl">	elog(LOG, "hello from exec_simple_query, pid %d: %s",
+		 MyProcPid, query_string);</span></pre>
+    <div class="callout theory"><span class="title">Theory: elog</span>
+    <code>elog(LEVEL, format, ...)</code> is Postgres's logging function. It works like <code>printf</code>. <code>LOG</code> sends the
+    message to the server log. <code>ERROR</code> would abort the query instead, so be careful which one you use.
+    <code>MyProcPid</code> is a global variable that holds the current backend's PID.</div>
+<pre class="term" data-label="Ubuntu: ~/postgres"><span class="p">$ </span>ninja -C build install       <span class="c"># recompiles only postgres.c, so it's quick</span>
+<span class="p">$ </span>pg_ctl restart -l $PGDATA/logfile
+<span class="p">$ </span>psql postgres -c "SELECT 1 + 2"
+<span class="p">$ </span>grep hello $PGDATA/logfile</pre>
+    <div class="see"><b>You should see</b> <code>LOG:  hello from exec_simple_query, pid 12345: SELECT 1 + 2</code>.
+    Your code ran inside the database server.</div>
+    <details><summary>Stuck? Compile error</summary>
+    Check for a missing semicolon or quote. gcc tells you the file and line number:
+    <code>postgres.c:1047: error: ...</code>. Fix it and run <code>ninja</code> again.</details>
+    <label class="check"><input type="checkbox" data-id="l1-5.2"> My log line appears in the server log</label>
+  </div>
+
+  <div class="experiment">
+    <h3><span class="tag">5.3</span> Commit and push to your fork</h3>
+<pre class="term" data-label="Ubuntu: ~/postgres"><span class="p">$ </span>git diff                         <span class="c"># review exactly what you changed</span>
+<span class="p">$ </span>git add src/backend/tcop/postgres.c
+<span class="p">$ </span>git commit -m "Experiment: log every simple query from exec_simple_query"
+<span class="p">$ </span>git push -u origin exp/hello-log</pre>
+    <div class="see"><b>You should see</b> the branch on GitHub at
+    <code>github.com/romankarki/postgres/tree/exp/hello-log</code>.</div>
+    <label class="check"><input type="checkbox" data-id="l1-5.3"> My branch is on GitHub</label>
+  </div>
+
+  <div class="experiment">
+    <h3><span class="tag">5.4</span> Keep up with official Postgres (do this weekly)</h3>
+    <p>Postgres gets new commits every day. This brings them into your fork:</p>
+<pre class="term" data-label="Ubuntu: ~/postgres"><span class="p">$ </span>git switch master
+<span class="p">$ </span>git fetch upstream
+<span class="p">$ </span>git merge upstream/master             <span class="c"># bring in the new Postgres commits</span>
+<span class="p">$ </span>git push origin master
+<span class="p">$ </span>git switch exp/hello-log
+<span class="p">$ </span>git rebase master                     <span class="c"># replay your experiment on top of the new code</span>
+<span class="p">$ </span>ninja -C build install</pre>
+    <div class="callout note"><span class="title">Why a merge and not a fast-forward</span>
+    Your <code>master</code> has one thing official Postgres doesn't: this <code>learning/</code> folder. So syncing creates a small merge
+    commit. That's fine, and it won't conflict, because <code>learning/</code> never touches Postgres's own files.</div>
+    <label class="check"><input type="checkbox" data-id="l1-5.4"> I know how to sync with upstream</label>
+  </div>
+
+  <h2 id="next">What's next</h2>
+  <p>You can now build, run, test, change and commit Postgres. The rest of the lab uses <b>gdb</b> to pause your backend
+  mid-query and look inside. Start with the <a href="posts/00-setup.html">debuggable setup lesson</a>. You've already done most
+  of it, so skim it and do the gdb/ptrace step (EXP 0.4). Then ask Claude for the next lesson.</p>
+
+  <h2 id="cheat">Daily cheat sheet</h2>
+<pre class="term" data-label="Ubuntu"><span class="c"># open Ubuntu (from PowerShell) and go to the code</span>
+wsl -d Ubuntu
+cd ~/postgres
+
+<span class="c"># server</span>
+pg_ctl -l $PGDATA/logfile start
+pg_ctl restart -l $PGDATA/logfile
+pg_ctl stop
+psql postgres
+tail -f $PGDATA/logfile
+
+<span class="c"># after changing C code</span>
+ninja -C build install &amp;&amp; pg_ctl restart -l $PGDATA/logfile
+
+<span class="c"># tests</span>
+meson test -C build --suite setup --suite regress
+
+<span class="c"># git</span>
+git switch -c exp/&lt;name&gt;          <span class="c"># new experiment</span>
+git add -p &amp;&amp; git commit           <span class="c"># save it</span>
+git push -u origin exp/&lt;name&gt;     <span class="c"># back it up to GitHub</span>
+
+<span class="c"># fresh start</span>
+pg_ctl stop; rm -rf $PGDATA; initdb -D $PGDATA</pre>
+</article>
+<aside class="sidebar"><div class="toc">
+  <h4>Lesson 1</h4>
+  <ol>
+    <li><a href="#plan"><span class="num">··</span><span>The plan</span></a></li>
+    <li><a href="#day1"><span class="num">D1</span><span>The big picture</span></a></li>
+    <li><a href="#day2"><span class="num">D2</span><span>Tools &amp; build</span></a></li>
+    <li><a href="#day3"><span class="num">D3</span><span>Run &amp; look around</span></a></li>
+    <li><a href="#day4"><span class="num">D4</span><span>Tests &amp; query trees</span></a></li>
+    <li><a href="#day5"><span class="num">D5</span><span>First change &amp; push</span></a></li>
+    <li><a href="#next"><span class="num">→</span><span>What's next</span></a></li>
+    <li><a href="#cheat"><span class="num">⌘</span><span>Cheat sheet</span></a></li>
+  </ol>
+  <h4>Lab</h4>
+  <ol><li><a href="index.html"><span class="num">⌂</span><span>All lessons</span></a></li></ol>
+</div></aside>
+</main>
+<footer class="site">Written against PostgreSQL <code>master</code> (20devel), November 2026. Line numbers drift, so trust <code>grep</code> over this page.</footer>
+<script src="assets/blog.js" data-root="./"></script>
+</body>
+</html>
